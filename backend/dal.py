@@ -49,7 +49,6 @@ def init_storage() -> None:
         CREATE TABLE IF NOT EXISTS users (
             username VARCHAR(255) PRIMARY KEY,
             password_hash VARCHAR(255) NOT NULL,
-            tokens INTEGER NOT NULL DEFAULT 0,
             models_count INTEGER NOT NULL DEFAULT 0,
             train_count INTEGER NOT NULL DEFAULT 0,
             predict_count INTEGER NOT NULL DEFAULT 0,
@@ -80,16 +79,16 @@ def init_storage() -> None:
 def create_user(username: str, password_hash: str) -> None:
     with get_db_cursor(commit=True) as cur:
         cur.execute(
-            """INSERT INTO users(username, password_hash, tokens, created_at) 
-               VALUES(%s, %s, %s, %s)""",
-            (username, password_hash, 0, datetime.now(timezone.utc))
+            """INSERT INTO users(username, password_hash, created_at) 
+               VALUES(%s, %s, %s)""",
+            (username, password_hash, datetime.now(timezone.utc))
         )
 
 
 def get_user(username: str) -> Optional[Dict[str, Any]]:
     with get_db_cursor() as cur:
         cur.execute(
-            """SELECT username, password_hash, tokens, models_count, train_count, predict_count, created_at
+            """SELECT username, password_hash, models_count, train_count, predict_count, created_at
                FROM users WHERE username = %s""",
             (username,)
         )
@@ -99,11 +98,10 @@ def get_user(username: str) -> Optional[Dict[str, Any]]:
         return {
             "username": r[0],
             "password_hash": r[1],
-            "tokens": r[2],
-            "models_count": r[3],
-            "train_count": r[4],
-            "predict_count": r[5],
-            "created_at": r[6].isoformat() if hasattr(r[6], "isoformat") else str(r[6])
+            "models_count": r[2],
+            "train_count": r[3],
+            "predict_count": r[4],
+            "created_at": r[5].isoformat() if hasattr(r[5], "isoformat") else str(r[5])
         }
 
 
@@ -141,7 +139,7 @@ def deduct_tokens(username: str, amount: int) -> bool:
 
 
 def inc_user(username: str, field: str, delta: int = 1) -> None:
-    valid_fields = {"models_count", "train_count", "predict_count", "tokens"}
+    valid_fields = {"models_count", "train_count", "predict_count"}
     if field not in valid_fields:
         raise ValueError(f"Invalid field: {field}")
     with get_db_cursor(commit=True) as cur:

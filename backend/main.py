@@ -14,37 +14,28 @@ from contextlib import asynccontextmanager
 from typing import Optional, Dict, Any
 import json
 import logging
-from dotenv import load_dotenv
-
-load_dotenv()
+import os
 
 from models import (
-    SignupRequest,
-    LoginRequest,
     DeleteUserRequest,
-    AddTokensRequest,
-    TrainResponse,
+    LoginRequest,
     PredictResponse,
-    parse_features,
+    SignupRequest,
     create_jwt,
     decode_jwt,
+    parse_features,
 )
-
 from dal import init_storage
-
 from bl import (
-    bl_signup,
-    bl_login,
     bl_delete_user,
-    bl_add_tokens,
-    bl_get_tokens,
-    require_tokens,
-    df_from_upload,
-    train_model,
-    predict_latest,
-    list_user_models,
+    bl_login,
+    bl_signup,
     compute_eda,
+    df_from_upload,
     generate_eda_html_report,
+    list_user_models,
+    predict_latest,
+    train_model,
 )
 
 
@@ -53,9 +44,8 @@ from bl import (
 # ============================================================
 
 logging.basicConfig(
-    filename="server.log",
     level=logging.INFO,
-    format="%(asctime)s - %(levelname)s - %(message)s",
+    format="%(asctime)s %(levelname)s %(message)s",
 )
 
 
@@ -65,15 +55,20 @@ logging.basicConfig(
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    environment = os.getenv("ENVIRONMENT", "development")
+    if environment == "production" and not os.getenv("JWT_SECRET"):
+        raise RuntimeError("JWT_SECRET must be configured in production")
+    if not os.getenv("JWT_SECRET"):
+        os.environ["JWT_SECRET"] = "development-only-secret-change-before-production"
     init_storage()
-    logging.info("Application started")
+    logging.info("Application started environment=%s", environment)
     yield
 
 
 app = FastAPI(
-    title="ML Model Server",
-    description="FastAPI backend for training and serving machine learning models",
-    version="1.0.0",
+    title="InsightAI API",
+    description="Secure dataset analysis and machine learning platform",
+    version="1.1.0",
     lifespan=lifespan,
 )
 
@@ -82,12 +77,13 @@ app = FastAPI(
 # CORS
 # ============================================================
 
+allowed_origins = [origin.strip() for origin in os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",") if origin.strip()] 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=allowed_origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "DELETE", "PATCH", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 
@@ -106,8 +102,10 @@ def get_current_username(
 
     try:
         payload = decode_jwt(token)
-        return str(payload["sub"])
-
+        username = payload.get("sub")
+        if not username:
+            raise ValueError("Missing subject")
+        return str(username)
     except Exception:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -115,93 +113,52 @@ def get_current_username(
         )
 
 
+def upload_csv(file: UploadFile) -> bytes:
+    if not file.filename or not file.filename.lower().endswith(".csv"):
+        raise HTTPException(status_code=400, detail="Only CSV uploads are supported")
+    return file
+
+
 # ============================================================
 # HEALTH
 # ============================================================
 
 @app.get("/health")
+@app.get("/api/v1/health")
 def health():
-    return {
-        "status": "online",
-        "service": "ML Model Server",
-    }
+    return {"status": "ok", "service": "InsightAI API"}
 
 
 # ============================================================
 # USER AUTHENTICATION
 # ============================================================
 
-@app.post("/signup")
-def signup(req: SignupRequest):
-
+@app.post("/api/v1/auth/register", status_code=201)
+@app.post("/signup", include_in_schema=False)
+def register(req: SignupRequest):
     try:
         bl_signup(req.username, req.password)
-
-        return {
-            "status": "ok",
-            "message": "User created successfully",
-        }
-
-    except ValueError as e:
-
-        raise HTTPException(
-            status_code=400,
-            detail=str(e),
-        )
+        return {"status": "ok", "message": "User created successfully"}
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
 
 
-@app.post("/login")
+@app.post("/api/v1/auth/login")
+@app.post("/login", include_in_schema=False)
 def login(req: LoginRequest):
-
     if not bl_login(req.username, req.password):
-
-        raise HTTPException(
-            status_code=401,
-            detail="Bad credentials",
-        )
-
-    token = create_jwt(req.username)
-
-    logging.info(
-        f"User {req.username} logged in"
-    )
-
-    return {
-        "access_token": token,
-        "token_type": "bearer",
-    }
+        raise HTTPException(status_code=401, detail="Bad credentials")
+    return {"access_token": create_jwt(req.username), "token_type": "bearer"}
 
 
-@app.delete("/remove_user")
-def remove_user(
-    req: DeleteUserRequest,
-    current_user: str = Depends(get_current_username),
-):
-
-    if req.username != current_user:
-
-        raise HTTPException(
-            status_code=403,
-            detail="Can delete only your own user",
-        )
-
+@app.delete("/api/v1/users/me")
+@app.delete("/remove_user", include_in_schema=False)
+def delete_me(req: DeleteUserRequest, current_user: str = Depends(get_current_username)):
     try:
-
-        bl_delete_user(
-            req.username,
-            req.password,
-        )
-
-        return {
-            "status": "deleted"
-        }
-
-    except ValueError as e:
-
-        raise HTTPException(
-            status_code=400,
-            detail=str(e),
-        )
+        bl_delete_user(current_user, req.password)
+        return {"status": "deleted"}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 # ============================================================
@@ -214,129 +171,58 @@ def tokens(
     current_user: str = Depends(get_current_username),
 ):
 
-    if username != current_user:
-
-        raise HTTPException(
-            status_code=403,
-            detail="Can view only your own tokens",
-        )
-
-    return {
-        "tokens": bl_get_tokens(username)
-    }
-
-
-@app.post("/add_tokens")
-def add_tokens(
-    req: AddTokensRequest,
-    current_user: str = Depends(get_current_username),
-):
-
-    if req.username != current_user:
-
-        raise HTTPException(
-            status_code=403,
-            detail="Can add tokens only to yourself",
-        )
-
-    if req.amount <= 0:
-
-        raise HTTPException(
-            status_code=400,
-            detail="Amount must be positive",
-        )
-
-    tokens = bl_add_tokens(
-        req.username,
-        req.amount,
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail="Usage tokens are no longer supported",
     )
 
-    return {
-        "status": "tokens added",
-        "tokens": tokens,
-    }
+
+@app.post("/api/v1/tokens")
+@app.post("/add_tokens")
+def add_tokens(current_user: str = Depends(get_current_username)):
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail="Usage token purchases and credits are not supported",
+    )
 
 
 # ============================================================
 # EXPLORATORY DATA ANALYSIS (EDA)
 # ============================================================
 
-@app.post("/eda")
-async def eda(
-    file: UploadFile = File(...),
-    current_user: str = Depends(get_current_username),
-):
-    """
-    Perform automated Exploratory Data Analysis (EDA) on an uploaded CSV file.
-    Does not consume tokens.
-    """
+@app.post("/api/v1/eda")
+@app.post("/eda", include_in_schema=False)
+async def eda(file: UploadFile = File(...), current_user: str = Depends(get_current_username)):
+    if not file.filename or not file.filename.lower().endswith(".csv"):
+        raise HTTPException(status_code=400, detail="Only CSV uploads are supported")
     content = await file.read()
     try:
         df = df_from_upload(content)
-    except Exception:
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid CSV file",
-        )
-
-    try:
-        results = compute_eda(df)
-        return results
-    except Exception as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Error computing EDA: {str(e)}",
-        )
+        return compute_eda(df)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
-@app.post("/eda/report")
-async def eda_report(
-    file: UploadFile = File(...),
-    current_user: str = Depends(get_current_username),
-):
-    """
-    Generate a complete, self-contained HTML EDA report for download.
-    Does not consume tokens.
-    """
+@app.post("/api/v1/reports/eda")
+@app.post("/eda/report", include_in_schema=False)
+async def eda_report(file: UploadFile = File(...), current_user: str = Depends(get_current_username)):
+    if not file.filename or not file.filename.lower().endswith(".csv"):
+        raise HTTPException(status_code=400, detail="Only CSV uploads are supported")
     content = await file.read()
     try:
         df = df_from_upload(content)
-    except Exception:
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid CSV file",
-        )
-
-    try:
-        results = compute_eda(df)
-        html_content = generate_eda_html_report(
-            df,
-            results,
-            dataset_name=file.filename or "Uploaded Dataset",
-        )
-        safe_filename = file.filename or "dataset.csv"
-        return Response(
-            content=html_content,
-            media_type="text/html",
-            headers={
-                "Content-Disposition": f'attachment; filename="eda_report_{safe_filename}.html"'
-            },
-        )
-    except Exception as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Error generating EDA report: {str(e)}",
-        )
+        report = generate_eda_html_report(df, compute_eda(df), file.filename or "dataset.csv")
+        return {"html": report}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 # ============================================================
 # TRAIN MODEL
 # ============================================================
 
-@app.post(
-    "/train",
-    response_model=TrainResponse,
-)
+@app.post("/api/v1/models/train")
+@app.post("/train", include_in_schema=False)
 async def train(
     model_name: str = Form(...),
     features: str = Form(...),
@@ -345,138 +231,40 @@ async def train(
     model_params: Optional[str] = Form(None),
     current_user: str = Depends(get_current_username),
 ):
-
-    # Training costs 1 token
-    try:
-
-        require_tokens(
-            current_user,
-            1,
-        )
-
-    except ValueError as e:
-
-        raise HTTPException(
-            status_code=402,
-            detail=str(e),
-        )
-
-    # Read CSV
+    if not file.filename or not file.filename.lower().endswith(".csv"):
+        raise HTTPException(status_code=400, detail="Only CSV uploads are supported")
     content = await file.read()
-
     try:
-
         df = df_from_upload(content)
-
-    except Exception:
-
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid CSV file",
-        )
-
-    # Parse selected features
-    feats = parse_features(features)
-
-    # Parse optional model parameters
-    params: Dict[str, Any] = {}
-
-    if model_params:
-
-        try:
-
-            params = json.loads(
-                model_params
-            )
-
-        except Exception:
-
-            params = {}
-
-    # Train model
-    try:
-
-        result = train_model(
-            current_user,
-            df,
-            model_name,
-            feats,
-            label,
-            params,
-        )
-
-        return result
-
-    except ValueError as e:
-
-        raise HTTPException(
-            status_code=400,
-            detail=str(e),
-        )
+        feats = parse_features(features)
+        params: Dict[str, Any] = json.loads(model_params) if model_params else {}
+        if not isinstance(params, dict):
+            raise ValueError("model_params must be a JSON object")
+        return train_model(current_user, df, model_name, feats, label, params)
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=400, detail="Invalid model_params JSON")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 # ============================================================
 # LIST USER MODELS
 # ============================================================
 
-@app.get("/models")
-def models(
-    current_user: str = Depends(get_current_username),
-):
-
-    # IMPORTANT:
-    # Listing models should NOT consume tokens.
-    return {
-        "models": list_user_models(
-            current_user
-        )
-    }
+@app.get("/api/v1/models")
+@app.get("/models", include_in_schema=False)
+def models(current_user: str = Depends(get_current_username)):
+    return {"models": list_user_models(current_user)}
 
 
 # ============================================================
 # PREDICT
 # ============================================================
 
-@app.post(
-    "/predict/{model_name}",
-    response_model=PredictResponse,
-)
-def predict(
-    model_name: str,
-    body: Dict[str, Any],
-    current_user: str = Depends(get_current_username),
-):
-
-    # Prediction costs 5 tokens
+@app.post("/api/v1/predictions/{model_name}", response_model=PredictResponse)
+@app.post("/predict/{model_name}", response_model=PredictResponse, include_in_schema=False)
+def predict(model_name: str, body: Dict[str, Any], current_user: str = Depends(get_current_username)):
     try:
-
-        require_tokens(
-            current_user,
-            5,
-        )
-
-    except ValueError as e:
-
-        raise HTTPException(
-            status_code=402,
-            detail=str(e),
-        )
-
-    try:
-
-        prediction = predict_latest(
-            current_user,
-            model_name,
-            body,
-        )
-
-        return {
-            "prediction": prediction
-        }
-
-    except ValueError as e:
-
-        raise HTTPException(
-            status_code=400,
-            detail=str(e),
-        )
+        return predict_latest(current_user, model_name, body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))

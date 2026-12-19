@@ -1,45 +1,43 @@
-from pydantic import BaseModel  # type: ignore
+from pydantic import BaseModel, Field, field_validator
 from typing import List, Dict, Any
 import time, os, json, jwt      # type: ignore
 
-from sklearn.linear_model import LinearRegression, LogisticRegression    # type: ignore
-from sklearn.ensemble import RandomForestRegressor    # type: ignore
-from sklearn.svm import SVR        # type: ignore
-
-try:
-    from xgboost import XGBRegressor, XGBClassifier
-except Exception:
-    pass
-
 # ===== JWT =====
-SECRET_KEY = os.environ.get("APP_SECRET_KEY", "change_me_in_prod")
-ALGORITHM = "HS256"
-TOKEN_TTL_SECONDS = 60 * 60 * 4  # 4h 
-
 def create_jwt(username: str) -> str:
+    secret = os.getenv("JWT_SECRET") or os.getenv("APP_SECRET_KEY")
+    if not secret:
+        raise RuntimeError("JWT_SECRET must be configured")
     now = int(time.time())
-    payload = {"sub": username, "iat": now, "exp": now + TOKEN_TTL_SECONDS}
-    return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
+    payload = {"sub": username, "iat": now, "exp": now + int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30")) * 60, "type": "access"}
+    return jwt.encode(payload, secret, algorithm=os.getenv("JWT_ALGORITHM", "HS256"))
+
 
 def decode_jwt(token: str) -> dict:
-    return jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+    secret = os.getenv("JWT_SECRET") or os.getenv("APP_SECRET_KEY")
+    if not secret:
+        raise RuntimeError("JWT_SECRET must be configured")
+    payload = jwt.decode(token, secret, algorithms=[os.getenv("JWT_ALGORITHM", "HS256")])
+    if payload.get("type") != "access":
+        raise jwt.InvalidTokenError("Invalid token type")
+    return payload
 
 class SignupRequest(BaseModel):
-    username: str
-    password: str
+    username: str = Field(min_length=3, max_length=64)
+    password: str = Field(min_length=12, max_length=128)
+
+    @field_validator("username")
+    @classmethod
+    def validate_username(cls, value: str) -> str:
+        if not value.replace("_", "").replace("-", "").isalnum():
+            raise ValueError("Username may contain only letters, numbers, underscores, and hyphens")
+        return value
 
 class LoginRequest(BaseModel):
-    username: str
-    password: str
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=128)
 
 class DeleteUserRequest(BaseModel):
-    username: str
-    password: str
-
-class AddTokensRequest(BaseModel):
-    username: str
-    credit_card: str
-    amount: int
+    password: str = Field(min_length=1, max_length=128)
 
 class TrainResponse(BaseModel):
     status: str
@@ -50,28 +48,18 @@ class TrainResponse(BaseModel):
     created_at: str
 
 class PredictResponse(BaseModel):
-    prediction: float | int
+    prediction: float | int | str
+    probabilities: Dict[str, float] | None = None
 
 # ===== Utilities =====
-def parse_features(raw) -> List[str]:
+def parse_features(raw: str | List[str]) -> List[str]:
     if isinstance(raw, list):
-        return [str(x).strip() for x in raw]
-    s = str(raw).strip()
+        return [str(value).strip() for value in raw if str(value).strip()]
+    value = str(raw).strip()
     try:
-        arr = json.loads(s)
-        if isinstance(arr, list):
-            return [str(x).strip() for x in arr]
-    except Exception:
+        parsed = json.loads(value)
+        if isinstance(parsed, list):
+            return [str(item).strip() for item in parsed if str(item).strip()]
+    except json.JSONDecodeError:
         pass
-    return [p.strip().strip('"').strip("'") for p in s.split(",") if p.strip()]
-
-MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
-    "linear":        {"type": "regression",    "ctor": LinearRegression},
-    "random_forest": {"type": "regression",    "ctor": RandomForestRegressor},
-    "logistic":      {"type": "classification","ctor": LogisticRegression},
-    "svr":           {"type": "regression",    "ctor": SVR},
-}
-try:
-    MODEL_REGISTRY["xgboost"] = {"type": "regression", "ctor": XGBRegressor}
-except Exception:
-    pass
+    return [item.strip().strip('"').strip("'") for item in value.split(",") if item.strip()]

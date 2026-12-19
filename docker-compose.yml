@@ -3,48 +3,47 @@ version: "3.9"
 services:
   postgres:
     image: postgres:16-alpine
-    env_file: .env
-    ports:
-      - "5432:5432"
+    environment:
+      POSTGRES_USER: insightai
+      POSTGRES_PASSWORD: insightai_local
+      POSTGRES_DB: insightai
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      test: ["CMD-SHELL", "pg_isready -U insightai -d insightai"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
 
   redis:
     image: redis:7-alpine
-    ports:
-      - "6379:6379"
 
   backend:
     build:
       context: ./backend
-    env_file: .env
+    environment:
+      ENVIRONMENT: development
+      JWT_SECRET: development-only-secret-change-before-production
+      JWT_ALGORITHM: HS256
+      DATABASE_URL: postgresql://insightai:insightai_local@postgres:5432/insightai
+      REDIS_URL: redis://redis:6379/0
+      CORS_ORIGINS: http://localhost:5173
+      MAX_UPLOAD_SIZE_MB: 50
     ports:
       - "8000:8000"
     depends_on:
-      - postgres
-      - redis
-    volumes:
-      - ./backend:/app
-
-  worker:
-    build:
-      context: ./backend
-    command: celery -A app.workers.celery_app worker --loglevel=info
-    env_file: .env
-    depends_on:
-      - redis
-      - postgres
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
 
   frontend:
     build:
       context: ./frontend
+      args:
+        VITE_API_BASE_URL: http://localhost:8000/api/v1
     ports:
-      - "5173:5173"
+      - "5173:80"
     depends_on:
       - backend
 

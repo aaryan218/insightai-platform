@@ -1,108 +1,84 @@
-const API_BASE = "http://localhost:8000";
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8000/api/v1").replace(/\/$/, "");
+
+async function request(path, options = {}) {
+  const token = localStorage.getItem("insightai_token") || localStorage.getItem("mlworkbench_token");
+  const headers = { ...(options.headers || {}) };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  const contentType = res.headers.get("content-type") || "";
+  const data = contentType.includes("application/json") ? await res.json() : await res.text();
+  if (!res.ok) {
+    const detail = typeof data === "object" ? data.detail : data;
+    throw new Error(detail || `Request failed (${res.status})`);
+  }
+  return data;
+}
 
 export const api = {
   getAuthHeaders() {
-    const token = localStorage.getItem("mlworkbench_token");
+    const token = localStorage.getItem("insightai_token") || localStorage.getItem("mlworkbench_token");
     return token ? { Authorization: `Bearer ${token}` } : {};
   },
 
   async signup(username, password) {
-    const res = await fetch(`${API_BASE}/signup`, {
+    return request("/auth/register", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username, password }),
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "Signup failed");
-    return data;
   },
 
   async login(username, password) {
-    const res = await fetch(`${API_BASE}/login`, {
+    const data = await request("/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username, password }),
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "Login failed");
-    localStorage.setItem("mlworkbench_token", data.access_token);
-    localStorage.setItem("mlworkbench_user", username);
+    localStorage.setItem("insightai_token", data.access_token);
+    localStorage.setItem("insightai_user", username);
+    localStorage.removeItem("mlworkbench_token");
+    localStorage.removeItem("mlworkbench_user");
     return data;
   },
 
   logout() {
-    localStorage.removeItem("mlworkbench_token");
-    localStorage.removeItem("mlworkbench_user");
+    localStorage.removeItem("insightai_token");
+    localStorage.removeItem("insightai_user");
   },
 
   getUser() {
-    return localStorage.getItem("mlworkbench_user");
+    return localStorage.getItem("insightai_user") || localStorage.getItem("mlworkbench_user");
   },
 
   isAuthenticated() {
-    return !!localStorage.getItem("mlworkbench_token");
-  },
-
-  async getTokens(username) {
-    const res = await fetch(`${API_BASE}/tokens/${username}`, {
-      headers: this.getAuthHeaders(),
-    });
-    if (!res.ok) throw new Error("Could not fetch tokens");
-    const data = await res.json();
-    return data.tokens;
-  },
-
-  async addTokens(username, amount = 20) {
-    const res = await fetch(`${API_BASE}/add_tokens`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...this.getAuthHeaders(),
-      },
-      body: JSON.stringify({
-        username,
-        credit_card: "1111-2222-3333-4444",
-        amount,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "Failed to add tokens");
-    return data.tokens;
+    return !!(localStorage.getItem("insightai_token") || localStorage.getItem("mlworkbench_token"));
   },
 
   async runEda(file) {
     const formData = new FormData();
     formData.append("file", file);
-
-    const res = await fetch(`${API_BASE}/eda`, {
-      method: "POST",
-      headers: this.getAuthHeaders(),
-      body: formData,
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "EDA analysis failed");
-    return data;
+    return request("/eda", { method: "POST", body: formData });
   },
 
   async downloadEdaReport(file) {
     const formData = new FormData();
     formData.append("file", file);
-
-    const res = await fetch(`${API_BASE}/eda/report`, {
+    const response = await fetch(`${API_BASE}/reports/eda`, {
       method: "POST",
       headers: this.getAuthHeaders(),
       body: formData,
     });
-    if (!res.ok) throw new Error("Failed to generate report");
-    const blob = await res.blob();
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `eda_report_${file.name || "dataset"}.html`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.URL.revokeObjectURL(url);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || "Report generation failed");
+    const blob = new Blob([data.html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `eda_report_${file.name || "dataset"}.html`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
   },
 
   async trainModel(file, modelName, features, label, params = null) {
@@ -111,40 +87,20 @@ export const api = {
     formData.append("model_name", modelName);
     formData.append("features", features.join(","));
     formData.append("label", label);
-    if (params) {
-      formData.append("model_params", JSON.stringify(params));
-    }
-
-    const res = await fetch(`${API_BASE}/train`, {
-      method: "POST",
-      headers: this.getAuthHeaders(),
-      body: formData,
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "Model training failed");
-    return data;
+    if (params) formData.append("model_params", JSON.stringify(params));
+    return request("/models/train", { method: "POST", body: formData });
   },
 
   async predict(modelName, values) {
-    const res = await fetch(`${API_BASE}/predict/${modelName}`, {
+    return request(`/predictions/${encodeURIComponent(modelName)}`, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...this.getAuthHeaders(),
-      },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(values),
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "Prediction failed");
-    return data.prediction;
   },
 
   async getModels() {
-    const res = await fetch(`${API_BASE}/models`, {
-      headers: this.getAuthHeaders(),
-    });
-    if (!res.ok) return [];
-    const data = await res.json();
+    const data = await request("/models");
     return data.models || [];
   },
 };

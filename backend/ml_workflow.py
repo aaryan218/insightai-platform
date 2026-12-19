@@ -6,11 +6,11 @@ import tempfile
 from typing import Any, Dict, List, Optional, Tuple
 
 import joblib
-import matplotlib
-import nbformat as nbf
-import numpy as np
-import pandas as pd
-from sklearn.compose import ColumnTransformer
+import matplotlib # type: ignore
+import nbformat as nbf  # type: ignore
+import numpy as np     # type: ignore
+import pandas as pd    # type: ignore
+from sklearn.compose import ColumnTransformer   
 from sklearn.ensemble import (
     GradientBoostingClassifier,
     GradientBoostingRegressor,

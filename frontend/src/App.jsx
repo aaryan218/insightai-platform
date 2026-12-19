@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from "react";
-import { Upload, BarChart3, Brain, LogOut, Coins, Plus, FileSpreadsheet, Sparkles } from "lucide-react";
+import React, { useState } from "react";
+import { Upload, BarChart3, Brain, LogOut, Sparkles } from "lucide-react";
 import { api } from "./api";
 import AuthModal from "./components/AuthModal";
 import UploadPage from "./components/UploadPage";
@@ -9,42 +9,12 @@ import TrainPage from "./components/TrainPage";
 export default function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(api.isAuthenticated());
   const [user, setUser] = useState(api.getUser());
-  const [tokens, setTokens] = useState(0);
 
-  // App workflow state
+  // Upload and training workflow state
   const [currentPage, setCurrentPage] = useState("upload"); // "upload" | "eda" | "train"
   const [datasetFile, setDatasetFile] = useState(null);
   const [edaData, setEdaData] = useState(null);
   const [loadingEda, setLoadingEda] = useState(false);
-  const [loadingTokens, setLoadingTokens] = useState(false);
-
-  useEffect(() => {
-    if (isAuthenticated && user) {
-      refreshTokens();
-    }
-  }, [isAuthenticated, user]);
-
-  const refreshTokens = async () => {
-    if (!user) return;
-    try {
-      const t = await api.getTokens(user);
-      setTokens(t);
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
-  const handleAddTokens = async () => {
-    setLoadingTokens(true);
-    try {
-      const newTokens = await api.addTokens(user, 20);
-      setTokens(newTokens);
-    } catch (e) {
-      alert("Error adding tokens: " + e.message);
-    } finally {
-      setLoadingTokens(false);
-    }
-  };
 
   const handleLogout = () => {
     api.logout();
@@ -175,60 +145,19 @@ export default function App() {
           </button>
         </nav>
 
-        {/* User & Wallet */}
-        <div style={{ display: "flex", alignItems: "center", gap: "16px" }}>
-          {/* Tokens pill */}
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "8px",
-              background: "rgba(16, 185, 129, 0.12)",
-              border: "1px solid rgba(16, 185, 129, 0.3)",
-              padding: "6px 14px",
-              borderRadius: "20px",
-            }}
+        {/* User & Logout */}
+        <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+          <span style={{ fontSize: "13px", color: "var(--text-muted)" }}>
+            User: <strong style={{ color: "#ffffff" }}>{user}</strong>
+          </span>
+          <button
+            onClick={handleLogout}
+            className="btn btn-secondary"
+            style={{ padding: "6px 12px", fontSize: "12px" }}
+            title="Logout"
           >
-            <Coins size={15} color="#34d399" />
-            <span style={{ fontSize: "13px", fontWeight: "700", color: "#34d399" }}>
-              {tokens} Tokens
-            </span>
-            <button
-              onClick={handleAddTokens}
-              disabled={loadingTokens}
-              title="Add 20 Demo Tokens"
-              style={{
-                background: "rgba(16, 185, 129, 0.3)",
-                border: "none",
-                borderRadius: "50%",
-                width: "20px",
-                height: "20px",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                cursor: "pointer",
-                color: "#ffffff",
-                marginLeft: "4px",
-              }}
-            >
-              <Plus size={12} />
-            </button>
-          </div>
-
-          {/* User & Logout */}
-          <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-            <span style={{ fontSize: "13px", color: "var(--text-muted)" }}>
-              User: <strong style={{ color: "#ffffff" }}>{user}</strong>
-            </span>
-            <button
-              onClick={handleLogout}
-              className="btn btn-secondary"
-              style={{ padding: "6px 12px", fontSize: "12px" }}
-              title="Logout"
-            >
-              <LogOut size={14} />
-            </button>
-          </div>
+            <LogOut size={14} />
+          </button>
         </div>
       </header>
 
@@ -296,7 +225,6 @@ export default function App() {
           <TrainPage
             datasetFile={datasetFile}
             onNavigate={setCurrentPage}
-            onTokensUpdated={refreshTokens}
           />
         )}
       </main>

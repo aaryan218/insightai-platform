@@ -3,7 +3,7 @@ import { Play, Sparkles, Brain, CheckCircle2, AlertCircle, ArrowLeft, History, C
 import { api } from "../api";
 import confetti from "canvas-confetti";
 
-export default function TrainPage({ datasetFile, onNavigate, onTokensUpdated }) {
+export default function TrainPage({ datasetFile, onNavigate }) {
   const [modelType, setModelType] = useState("linear");
   const [columns, setColumns] = useState([]);
   const [targetLabel, setTargetLabel] = useState("");
@@ -86,7 +86,6 @@ export default function TrainPage({ datasetFile, onNavigate, onTokensUpdated }) 
       setTrainResult(res);
       confetti({ particleCount: 75, spread: 60, origin: { y: 0.85 } });
       loadModels();
-      if (onTokensUpdated) onTokensUpdated();
 
       // Pre-fill prediction inputs
       const initialInputs = {};
@@ -114,7 +113,6 @@ export default function TrainPage({ datasetFile, onNavigate, onTokensUpdated }) 
       }
       const val = await api.predict(trainResult.model_name, numericPayload);
       setPrediction(val);
-      if (onTokensUpdated) onTokensUpdated();
     } catch (err) {
       setPredictError(err.message);
     } finally {
@@ -170,9 +168,6 @@ export default function TrainPage({ datasetFile, onNavigate, onTokensUpdated }) 
                 <option value="logistic">Logistic Regression (Classification)</option>
                 <option value="xgboost">XGBoost Regressor</option>
               </select>
-              <span style={{ fontSize: "12px", color: "var(--text-dim)", marginTop: "4px", display: "block" }}>
-                Cost: 1 Token from your balance per training run.
-              </span>
             </div>
 
             <div>
@@ -270,7 +265,7 @@ export default function TrainPage({ datasetFile, onNavigate, onTokensUpdated }) 
             <Cpu size={20} color="#38bdf8" /> 2. Test Model with Real-Time Predictions
           </h3>
           <p style={{ color: "var(--text-muted)", fontSize: "13px", marginBottom: "20px" }}>
-            Input numeric values for each feature to invoke <code>/predict/{trainResult.model_name}</code> (Costs 5 tokens).
+            Input numeric values for each feature to invoke <code>/predict/{trainResult.model_name}</code>.
           </p>
 
           <form onSubmit={handlePredict}>
