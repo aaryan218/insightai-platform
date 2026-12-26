@@ -2,10 +2,10 @@ import React, { useState } from "react";
 import { 
   Download, ArrowRight, RefreshCw, AlertTriangle, CheckCircle2, 
   Info, XCircle, BarChart3, Database, Layers, Hash, Activity, 
-  TrendingUp, Table, Flame, FileSpreadsheet
+  TrendingUp, Table, Flame
 } from "lucide-react";
 
-export default function EdaPage({ edaData, datasetFile, onDownloadReport, onNavigate }) {
+export default function EdaPage({ edaData, datasetFile, notice = "", onDownloadReport, onNavigate }) {
   const [activeTab, setActiveTab] = useState("overview");
   const [selectedColumn, setSelectedColumn] = useState(
     edaData?.columns_summary?.[0]?.name || ""
@@ -22,12 +22,16 @@ export default function EdaPage({ edaData, datasetFile, onDownloadReport, onNavi
     );
   }
 
-  const { overview: ov, columns_summary: cols, numeric_summary: numSum, categorical_summary: catSum, outliers_summary: outSum, correlation: corr } = edaData;
+  const {
+    overview: ov = {},
+    columns_summary: cols = [],
+    numeric_summary: numSum = {},
+    categorical_summary: catSum = {},
+    outliers_summary: outSum = [],
+    correlation: corr = { columns: [], matrix: [], high_correlations: [] },
+  } = edaData;
   const healthScore = ov?.health_score || 100;
   const healthColor = healthScore >= 80 ? "#10b981" : healthScore >= 60 ? "#f59e0b" : "#f43f5e";
-
-  const numCols = cols.filter(c => c.is_numeric);
-  const catCols = cols.filter(c => !c.is_numeric);
 
   // Selected column stats
   const activeColStats = numSum?.[selectedColumn];
@@ -60,6 +64,8 @@ export default function EdaPage({ edaData, datasetFile, onDownloadReport, onNavi
           </button>
         </div>
       </div>
+
+      {notice && <div role="status" className="glass-card" style={{ padding: "14px 18px", marginBottom: 20, color: "#fbbf24", border: "1px solid rgba(245, 158, 11, 0.3)" }}>{notice}</div>}
 
       {/* KPI Stat Cards Grid */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "16px", marginBottom: "28px" }}>
@@ -483,7 +489,7 @@ export default function EdaPage({ edaData, datasetFile, onDownloadReport, onNavi
               Calculates linear pairwise correlations across all continuous numeric variables.
             </p>
 
-            {corr?.columns && corr.columns.length >= 2 ? (
+            {corr?.columns && corr.columns.length >= 2 && Array.isArray(corr.matrix) && corr.matrix.length >= corr.columns.length ? (
               <>
                 <div className="custom-table-container" style={{ marginBottom: "24px" }}>
                   <table className="custom-table">
@@ -497,7 +503,7 @@ export default function EdaPage({ edaData, datasetFile, onDownloadReport, onNavi
                       {corr.columns.map((rowCol, i) => (
                         <tr key={rowCol}>
                           <td style={{ fontWeight: "700", background: "rgba(255, 255, 255, 0.03)" }}>{rowCol}</td>
-                          {corr.matrix[i].map((val, j) => {
+                          {(Array.isArray(corr.matrix[i]) ? corr.matrix[i] : []).map((val, j) => {
                             const isSelf = i === j;
                             const isHigh = Math.abs(val) >= 0.70 && !isSelf;
                             const isPos = val > 0;

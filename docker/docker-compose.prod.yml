@@ -1,0 +1,115 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env.production}
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env.production}
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets:
+      - db_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - database
+
+  backend:
+    build:
+      context: ../backend
+    restart: unless-stopped
+    environment:
+      ENVIRONMENT: production
+      JWT_SECRET_FILE: /run/secrets/jwt_secret
+      JWT_ALGORITHM: HS256
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-30}
+      DATABASE_URL_FILE: /run/secrets/database_url
+      CORS_ORIGINS: ${CORS_ORIGINS:?Set the public HTTPS origin in .env.production}
+      MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-50}
+      APP_MODELS_DIR: /var/lib/insightai/models
+      APP_DATASETS_DIR: /var/lib/insightai/datasets
+      HOME: /tmp
+      TMPDIR: /tmp
+      MPLCONFIGDIR: /tmp/matplotlib
+    secrets:
+      - jwt_secret
+      - database_url
+    volumes:
+      - model_artifacts:/var/lib/insightai/models
+      - dataset_artifacts:/var/lib/insightai/datasets
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/v1/ready', timeout=3)"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=256m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 2g
+    cpus: 2.0
+    pids_limit: 256
+    networks:
+      - app
+      - database
+
+  frontend:
+    build:
+      context: ../frontend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${APP_PORT:-8080}:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/healthz"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 256m
+    cpus: 1.0
+    pids_limit: 128
+    networks:
+      - app
+
+volumes:
+  postgres_data:
+  model_artifacts:
+  dataset_artifacts:
+
+secrets:
+  db_password:
+    file: ${DB_PASSWORD_FILE:?Set DB_PASSWORD_FILE to an absolute path outside the repository}
+  jwt_secret:
+    file: ${JWT_SECRET_FILE:?Set JWT_SECRET_FILE to an absolute path outside the repository}
+  database_url:
+    file: ${DATABASE_URL_FILE:?Set DATABASE_URL_FILE to an absolute path outside the repository}
+
+networks:
+  app:
+    driver: bridge
+  database:
+    internal: true
+    driver: bridge

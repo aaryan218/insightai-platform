@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Upload, FileSpreadsheet, Sparkles, AlertCircle, ArrowRight, ShieldCheck, Zap } from "lucide-react";
 
-export default function UploadPage({ onFileUpload, activeDataset, onNavigate }) {
+export default function UploadPage({ onFileUpload, activeDataset, onNavigate, uploadError = "" }) {
   const [dragActive, setDragActive] = useState(false);
   const [error, setError] = useState(null);
 
@@ -25,15 +25,19 @@ export default function UploadPage({ onFileUpload, activeDataset, onNavigate }) 
   };
 
   const handleChange = (e) => {
-    e.preventDefault();
-    if (e.target.files && e.target.files[0]) {
-      processFile(e.target.files[0]);
-    }
+    const input = e.target;
+    const file = input.files?.[0];
+    input.value = "";
+    if (file) processFile(file);
   };
 
   const processFile = (file) => {
-    if (!file.name.endsWith(".csv")) {
-      setError("Please upload a valid tabular CSV file (.csv)");
+    if (!/\.(csv|xlsx|xlsm)$/i.test(file.name)) {
+      setError("Choose a CSV or Excel file (.csv, .xlsx, .xlsm)");
+      return;
+    }
+    if (file.size > 50 * 1024 * 1024) {
+      setError("File exceeds the 50 MB upload limit.");
       return;
     }
     setError(null);
@@ -77,7 +81,7 @@ export default function UploadPage({ onFileUpload, activeDataset, onNavigate }) 
       >
         <input
           type="file"
-          accept=".csv"
+          accept=".csv,.xlsx,.xlsm"
           onChange={handleChange}
           style={{
             position: "absolute",
@@ -98,16 +102,16 @@ export default function UploadPage({ onFileUpload, activeDataset, onNavigate }) 
           Drag and drop your CSV file here
         </h3>
         <p style={{ color: "var(--text-muted)", fontSize: "14px", marginBottom: "20px" }}>
-          Supported file type: <code style={{ color: "#38bdf8", background: "rgba(6, 182, 212, 0.1)", padding: "2px 8px", borderRadius: "6px" }}>.csv</code> (Max size: 50MB)
+          Supported: <code style={{ color: "#38bdf8", background: "rgba(6, 182, 212, 0.1)", padding: "2px 8px", borderRadius: "6px" }}>.csv, .xlsx, .xlsm</code> (Max size: 50MB)
         </p>
 
         <button className="btn btn-primary" type="button" style={{ pointerEvents: "none" }}>
           <FileSpreadsheet size={16} /> Browse Files
         </button>
 
-        {error && (
-          <div style={{ display: "inline-flex", alignItems: "center", gap: "8px", marginTop: "20px", background: "rgba(244, 63, 94, 0.15)", border: "1px solid rgba(244, 63, 94, 0.3)", color: "#fb7185", padding: "8px 16px", borderRadius: "8px", fontSize: "13px" }}>
-            <AlertCircle size={15} /> {error}
+        {(error || uploadError) && (
+          <div role="alert" style={{ display: "inline-flex", alignItems: "center", gap: "8px", marginTop: "20px", background: "rgba(244, 63, 94, 0.15)", border: "1px solid rgba(244, 63, 94, 0.3)", color: "#fb7185", padding: "8px 16px", borderRadius: "8px", fontSize: "13px" }}>
+            <AlertCircle size={15} /> {error || uploadError}
           </div>
         )}
       </div>

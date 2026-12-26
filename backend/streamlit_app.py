@@ -2,6 +2,7 @@ import streamlit as st
 import pandas as pd
 import requests
 import io
+import importlib.util
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -843,11 +844,8 @@ def render_training_prediction_page():
     st.header("1️⃣ Configure Machine Learning Model")
 
     available_models = ["linear", "random_forest", "svr"]
-    try:
-        import xgboost
+    if importlib.util.find_spec("xgboost") is not None:
         available_models.append("xgboost")
-    except ImportError:
-        pass
 
     model_name = st.selectbox(
         "Select Model",

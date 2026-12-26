@@ -1,10 +1,12 @@
 import React, { useState } from "react";
-import { Upload, BarChart3, Brain, LogOut, Sparkles } from "lucide-react";
+import { Upload, BarChart3, Brain, LogOut, Sparkles, Database, Eraser } from "lucide-react";
 import { api } from "./api";
 import AuthModal from "./components/AuthModal";
 import UploadPage from "./components/UploadPage";
 import EdaPage from "./components/EdaPage";
 import TrainPage from "./components/TrainPage";
+import DatasetLibrary from "./components/DatasetLibrary";
+import CleaningPage from "./components/CleaningPage";
 
 export default function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(api.isAuthenticated());
@@ -13,15 +15,21 @@ export default function App() {
   // Upload and training workflow state
   const [currentPage, setCurrentPage] = useState("upload"); // "upload" | "eda" | "train"
   const [datasetFile, setDatasetFile] = useState(null);
+  const [datasetRecord, setDatasetRecord] = useState(null);
   const [edaData, setEdaData] = useState(null);
   const [loadingEda, setLoadingEda] = useState(false);
+  const [uploadError, setUploadError] = useState("");
+  const [edaNotice, setEdaNotice] = useState("");
 
   const handleLogout = () => {
     api.logout();
     setIsAuthenticated(false);
     setUser(null);
     setDatasetFile(null);
+    setDatasetRecord(null);
     setEdaData(null);
+    setUploadError("");
+    setEdaNotice("");
     setCurrentPage("upload");
   };
 
@@ -29,15 +37,42 @@ export default function App() {
   const handleFileUpload = async (file) => {
     setDatasetFile(file);
     setLoadingEda(true);
+    setDatasetRecord(null);
+    setEdaData(null);
+    setUploadError("");
+    setEdaNotice("");
     try {
-      // Run EDA profiling on backend
-      const edaResult = await api.runEda(file);
-      setEdaData(edaResult);
+      let saved;
+      let saveWarning = "";
+      try {
+        saved = await api.saveDataset(file);
+      } catch (requestError) {
+        // Dataset persistence is optional for EDA. Older backend processes
+        // and temporary database outages should not block in-memory analysis.
+        saveWarning = requestError.status === 404
+          ? "the running backend lacks dataset persistence; restart it from the updated project to enable saved datasets"
+          : requestError.message;
+      }
 
-      // AUTOMATIC REDIRECTION:
+      const metadata = saved?.metadata;
+      const hasEdaMetadata = metadata?.overview && Array.isArray(metadata.columns_summary);
+      const edaResult = hasEdaMetadata ? metadata : await api.runEda(file);
+      if (!edaResult?.overview || !Array.isArray(edaResult.columns_summary)) {
+        throw new Error("The server returned an incomplete EDA result. Check the backend logs and try again.");
+      }
+      if (saved) setDatasetRecord(saved);
+      setEdaData(edaResult);
+      if (saveWarning) {
+        setEdaNotice(`EDA completed, but this dataset could not be saved (${saveWarning}). It is available for this session only.`);
+      }
+
       setCurrentPage("eda");
     } catch (err) {
-      alert("Error generating EDA: " + err.message);
+      const detail = err.status === 401
+        ? `${err.message} Sign out and sign in again, then retry.`
+        : err.message;
+      setUploadError(`EDA generation failed: ${detail}`);
+      setCurrentPage("upload");
     } finally {
       setLoadingEda(false);
     }
@@ -49,6 +84,19 @@ export default function App() {
       await api.downloadEdaReport(datasetFile);
     } catch (e) {
       alert("Download failed: " + e.message);
+    }
+  };
+
+  const handleCleaningApplied = async (result) => {
+    setDatasetRecord(current => ({ ...current, metadata: result.eda, version: result.version }));
+    setEdaData(result.eda);
+    if (datasetRecord?.id) {
+      try {
+        const latest = await api.downloadDataset(datasetRecord.id, datasetRecord.dataset_name);
+        setDatasetFile(latest);
+      } catch (error) {
+        console.error("Could not refresh the cleaned dataset file", error);
+      }
     }
   };
 
@@ -94,6 +142,7 @@ export default function App() {
 
         {/* Navigation Tabs */}
         <nav style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+          <button className="btn" onClick={() => setCurrentPage("datasets")} style={{ padding: "8px 12px", fontSize: "13px" }}><Database size={15} /> Datasets</button>
           <button
             className="btn"
             onClick={() => setCurrentPage("upload")}
@@ -107,6 +156,7 @@ export default function App() {
           >
             <Upload size={15} /> 1. Upload
           </button>
+          <button className="btn" onClick={() => datasetRecord ? setCurrentPage("clean") : alert("Open or upload a dataset first.")} style={{ padding: "8px 12px", fontSize: "13px" }}><Eraser size={15} /> Clean</button>
 
           <button
             className="btn"
@@ -204,11 +254,13 @@ export default function App() {
 
       {/* Main Content Pages */}
       <main style={{ flex: 1 }}>
+        {currentPage === "datasets" && <DatasetLibrary onOpen={({ record, file }) => { setDatasetRecord(record); setDatasetFile(file); setEdaData(record.metadata); setCurrentPage("eda"); }} />}
         {currentPage === "upload" && (
           <UploadPage
             onFileUpload={handleFileUpload}
-            activeDataset={datasetFile}
+            activeDataset={edaData ? datasetFile : null}
             onNavigate={setCurrentPage}
+            uploadError={uploadError}
           />
         )}
 
@@ -216,6 +268,7 @@ export default function App() {
           <EdaPage
             edaData={edaData}
             datasetFile={datasetFile}
+            notice={edaNotice}
             onDownloadReport={handleDownloadReport}
             onNavigate={setCurrentPage}
           />
@@ -224,9 +277,11 @@ export default function App() {
         {currentPage === "train" && (
           <TrainPage
             datasetFile={datasetFile}
+            datasetMetadata={datasetRecord?.metadata}
             onNavigate={setCurrentPage}
           />
         )}
+        {currentPage === "clean" && <CleaningPage datasetRecord={datasetRecord} onApplied={handleCleaningApplied} />}
       </main>
     </div>
   );

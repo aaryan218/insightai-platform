@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Lock, User, KeyRound, Sparkles, AlertCircle } from "lucide-react";
+import { User, KeyRound, Sparkles, AlertCircle } from "lucide-react";
 import { api } from "../api";
 
 export default function AuthModal({ onLoginSuccess }) {
@@ -15,6 +15,15 @@ export default function AuthModal({ onLoginSuccess }) {
     setLoading(true);
 
     try {
+      if (!isLogin) {
+        if (!/^[A-Za-z0-9_-]+$/.test(username) || username.length < 3 || username.length > 64) {
+          throw new Error("Username must be 3–64 characters and contain only letters, numbers, underscores, or hyphens.");
+        }
+        if (password.length < 12) {
+          throw new Error("Password must be at least 12 characters.");
+        }
+      }
+
       if (isLogin) {
         await api.login(username, password);
         onLoginSuccess();

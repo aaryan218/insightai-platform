@@ -1,16 +1,13 @@
 import io
 import json
-import os
-import pickle
-import tempfile
 from typing import Any, Dict, List, Optional, Tuple
 
-import joblib
 import matplotlib # type: ignore
 import nbformat as nbf  # type: ignore
 import numpy as np     # type: ignore
 import pandas as pd    # type: ignore
 from sklearn.compose import ColumnTransformer   
+
 from sklearn.ensemble import (
     GradientBoostingClassifier,
     GradientBoostingRegressor,
@@ -25,14 +22,12 @@ from sklearn.metrics import (
     f1_score,
     mean_absolute_error,
     mean_squared_error,
-    precision_recall_curve,
     precision_score,
     r2_score,
     recall_score,
     roc_auc_score,
-    roc_curve,
 )
-from sklearn.model_selection import GridSearchCV, RandomizedSearchCV, KFold, StratifiedKFold, train_test_split
+from sklearn.model_selection import GridSearchCV, RandomizedSearchCV, train_test_split
 from sklearn.naive_bayes import GaussianNB
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.pipeline import Pipeline
@@ -186,20 +181,7 @@ def infer_ml_task(df: pd.DataFrame, target_column: str, override: Optional[str] 
     return "regression"
 
 
-def _fractional_to_float(value: Any, default: float = 0.2) -> float:
-    try:
-        if isinstance(value, str):
-            val = float(value)
-        else:
-            val = float(value)
-        if not np.isfinite(val):
-            return default
-        return val
-    except Exception:
-        return default
-
-
-def _safe_grid_search(model_name: str, estimator, X_train: pd.DataFrame, y_train: pd.Series, tuning: Dict[str, Any]) -> Any:
+def _safe_grid_search(model_name: str, estimator, tuning: Dict[str, Any]) -> Any:
     if tuning.get("method") == "grid":
         params = tuning.get("params") or MODEL_CATALOG[model_name]["search_space"]
         return GridSearchCV(estimator, params, cv=tuning.get("cv", 5), n_jobs=tuning.get("n_jobs", 1), scoring=tuning.get("scoring"))
@@ -262,12 +244,10 @@ def _prepare_X_y(df: pd.DataFrame, feature_columns: List[str], target_column: st
     return cleaned[feature_columns], cleaned[target_column]
 
 
-def _metric_key_for_task(task: str) -> str:
-    return "roc_auc" if task == "classification" else "r2"
-
-
 def _build_estimator(model_name: str, task: str, params: Optional[Dict[str, Any]] = None):
     metadata = MODEL_CATALOG[model_name]
+    if metadata["task"] != task:
+        raise ValueError(f"Model '{model_name}' does not support task '{task}'")
     estimator_cls = metadata["estimator"]
     defaults = metadata.get("default_params", {}).copy()
     if params:
@@ -374,7 +354,7 @@ def train_single_model(
     pipeline = Pipeline([("preprocessor", preprocessor), ("model", estimator)])
 
     tuning = tuning_config or {}
-    search_obj = _safe_grid_search(model_name, pipeline, X_train, y_train, tuning)
+    search_obj = _safe_grid_search(model_name, pipeline, tuning)
     if search_obj is not None:
         search_obj.fit(X_train, y_train)
         best_model = search_obj.best_estimator_
@@ -481,7 +461,7 @@ def generate_notebook_from_workflow(
 
     cells.append(nbf.v4.new_markdown_cell("# ML Training Notebook\n\nThis notebook reproduces the selected workflow for the uploaded dataset."))
     cells.append(nbf.v4.new_code_cell("import json\nimport pandas as pd\nimport numpy as np\nfrom sklearn.compose import ColumnTransformer\nfrom sklearn.impute import SimpleImputer\nfrom sklearn.pipeline import Pipeline\nfrom sklearn.preprocessing import OneHotEncoder, StandardScaler\nfrom sklearn.model_selection import train_test_split, GridSearchCV, RandomizedSearchCV\nfrom sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score, roc_auc_score, mean_absolute_error, mean_squared_error, r2_score\n"))
-    cells.append(nbf.v4.new_code_cell(f"dataset_name = {dataset_name!r}\nfeature_columns = {feature_columns!r}\ntarget_column = {target_column!r}\ntask = {task!r}\nmodel_names = {model_names!r}\nhyperparameters = {json.dumps(hyperparameters or {})!r}\n"))
+    cells.append(nbf.v4.new_code_cell(f"dataset_name = {dataset_name!r}\nfeature_columns = {feature_columns!r}\ntarget_column = {target_column!r}\ntask = {task!r}\nmodel_names = {model_names!r}\nhyperparameters = {json.dumps(hyperparameters or {})!r}\ntuning_config = {json.dumps(tuning_config or {})!r}\nsplit_config = {json.dumps(split_config or {})!r}\n"))
     cells.append(nbf.v4.new_code_cell("df = pd.read_csv(dataset_name)\ndf.head()"))
     cells.append(nbf.v4.new_code_cell("df.info()\ndf.isna().sum()"))
     cells.append(nbf.v4.new_code_cell("numeric_cols = [c for c in feature_columns if pd.api.types.is_numeric_dtype(df[c])]\ncategorical_cols = [c for c in feature_columns if c not in numeric_cols]\nprint(f'Numeric: {numeric_cols}')\nprint(f'Categorical: {categorical_cols}')"))

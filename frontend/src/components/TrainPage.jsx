@@ -1,10 +1,10 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { Play, Sparkles, Brain, CheckCircle2, AlertCircle, ArrowLeft, History, Cpu } from "lucide-react";
 import { api } from "../api";
 import confetti from "canvas-confetti";
 
-export default function TrainPage({ datasetFile, onNavigate }) {
-  const [modelType, setModelType] = useState("linear");
+export default function TrainPage({ datasetFile, datasetMetadata, onNavigate }) {
+  const [modelType, setModelType] = useState("linear_regression");
   const [columns, setColumns] = useState([]);
   const [targetLabel, setTargetLabel] = useState("");
   const [selectedFeatures, setSelectedFeatures] = useState([]);
@@ -21,23 +21,28 @@ export default function TrainPage({ datasetFile, onNavigate }) {
   // Models history
   const [modelsList, setModelsList] = useState([]);
 
-  useEffect(() => {
-    loadModels();
-    parseColumns();
-  }, [datasetFile]);
-
-  const loadModels = async () => {
+  const loadModels = useCallback(async () => {
     try {
       const list = await api.getModels();
       setModelsList(list);
     } catch (e) {
       console.error(e);
     }
-  };
+  }, []);
 
-  const parseColumns = async () => {
+  const parseColumns = useCallback(async () => {
     if (!datasetFile) return;
     try {
+      if (datasetMetadata?.columns_summary?.length) {
+        const cols = datasetMetadata.columns_summary.map(column => column.name);
+        setColumns(cols);
+        const target = cols[cols.length - 1];
+        setTargetLabel(target);
+        setSelectedFeatures(cols.filter(column => column !== target));
+        const targetInfo = datasetMetadata.columns_summary.find(column => column.name === target);
+        setModelType(!targetInfo?.is_numeric || targetInfo?.unique_count <= 15 ? "logistic_regression" : "linear_regression");
+        return;
+      }
       const text = await datasetFile.text();
       const firstLine = text.split("\n")[0];
       const cols = firstLine.split(",").map(c => c.trim().replace(/^"|"$/g, "")).filter(Boolean);
@@ -50,12 +55,21 @@ export default function TrainPage({ datasetFile, onNavigate }) {
     } catch (e) {
       console.error("Error reading CSV header:", e);
     }
-  };
+  }, [datasetFile, datasetMetadata]);
+
+  useEffect(() => {
+    loadModels();
+    parseColumns();
+  }, [loadModels, parseColumns]);
 
   const handleTargetChange = (e) => {
     const newTarget = e.target.value;
     setTargetLabel(newTarget);
     setSelectedFeatures(columns.filter(c => c !== newTarget));
+    const targetInfo = datasetMetadata?.columns_summary?.find(column => column.name === newTarget);
+    if (targetInfo) {
+      setModelType(!targetInfo.is_numeric || targetInfo.unique_count <= 15 ? "logistic_regression" : "linear_regression");
+    }
   };
 
   const toggleFeature = (col) => {
@@ -109,10 +123,11 @@ export default function TrainPage({ datasetFile, onNavigate }) {
     try {
       const numericPayload = {};
       for (const [k, v] of Object.entries(predictInputs)) {
-        numericPayload[k] = parseFloat(v) || 0;
+        const numeric = datasetMetadata?.columns_summary?.find(column => column.name === k)?.is_numeric;
+        numericPayload[k] = numeric ? (v === "" ? null : Number(v)) : v;
       }
-      const val = await api.predict(trainResult.model_name, numericPayload);
-      setPrediction(val);
+      const result = await api.predict(trainResult.model_name, numericPayload);
+      setPrediction(result);
     } catch (err) {
       setPredictError(err.message);
     } finally {
@@ -162,11 +177,16 @@ export default function TrainPage({ datasetFile, onNavigate }) {
                 Machine Learning Algorithm
               </label>
               <select className="input-field" value={modelType} onChange={e => setModelType(e.target.value)}>
-                <option value="linear">Linear Regression</option>
-                <option value="random_forest">Random Forest Regressor</option>
-                <option value="svr">Support Vector Regressor (SVR)</option>
-                <option value="logistic">Logistic Regression (Classification)</option>
-                <option value="xgboost">XGBoost Regressor</option>
+                <option value="linear_regression">Linear Regression</option>
+                <option value="ridge">Ridge Regression</option>
+                <option value="lasso">Lasso Regression</option>
+                <option value="random_forest_regressor">Random Forest Regressor</option>
+                <option value="gradient_boosting_regressor">Gradient Boosting Regressor</option>
+                <option value="logistic_regression">Logistic Regression Classifier</option>
+                <option value="random_forest_classifier">Random Forest Classifier</option>
+                <option value="decision_tree_classifier">Decision Tree Classifier</option>
+                <option value="gradient_boosting_classifier">Gradient Boosting Classifier</option>
+                <option value="knn">K-Nearest Neighbors Classifier</option>
               </select>
             </div>
 
@@ -303,8 +323,9 @@ export default function TrainPage({ datasetFile, onNavigate }) {
               <div>
                 <div style={{ fontSize: "12px", textTransform: "uppercase", color: "#34d399", fontWeight: "700" }}>Predicted Output ({targetLabel})</div>
                 <div style={{ fontSize: "32px", fontWeight: "900", color: "#ffffff", marginTop: "2px" }}>
-                  {typeof prediction === "number" ? prediction.toLocaleString(undefined, { maximumFractionDigits: 4 }) : prediction}
+                  {typeof prediction?.prediction === "number" ? prediction.prediction.toLocaleString(undefined, { maximumFractionDigits: 4 }) : prediction?.prediction}
                 </div>
+                {prediction?.probabilities && <div style={{ marginTop: "10px", color: "var(--text-muted)", fontSize: "13px" }}>Class probabilities: {Object.entries(prediction.probabilities).map(([label, probability]) => `${label}: ${(probability * 100).toFixed(1)}%`).join(" · ")}</div>}
               </div>
               <span className="badge badge-emerald" style={{ padding: "6px 14px" }}>Inference Live</span>
             </div>

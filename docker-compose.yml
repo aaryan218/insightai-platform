@@ -29,8 +29,13 @@ services:
       REDIS_URL: redis://redis:6379/0
       CORS_ORIGINS: http://localhost:5173
       MAX_UPLOAD_SIZE_MB: 50
+      APP_MODELS_DIR: /var/lib/insightai/models
+      APP_DATASETS_DIR: /var/lib/insightai/datasets
     ports:
       - "8000:8000"
+    volumes:
+      - model_artifacts:/var/lib/insightai/models
+      - dataset_artifacts:/var/lib/insightai/datasets
     depends_on:
       postgres:
         condition: service_healthy
@@ -40,12 +45,12 @@ services:
   frontend:
     build:
       context: ./frontend
-      args:
-        VITE_API_BASE_URL: http://localhost:8000/api/v1
     ports:
-      - "5173:80"
+      - "5173:8080"
     depends_on:
       - backend
 
 volumes:
   pgdata:
+  model_artifacts:
+  dataset_artifacts:
